@@ -1,0 +1,4 @@
+V8.1 Excel export fix
+- Fixed ExcelJS template loading error caused by an empty self-closing xl/sharedStrings.xml part.
+- The template uses inline/string cells and has no shared-string references, so the unused sharedStrings package part was safely removed along with its relationship and content-type entry.
+- No quote calculation or layout logic was changed.
