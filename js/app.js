@@ -187,11 +187,12 @@ function getExcelModelKey(commitment,payment){
   if(commitment==='annual'&&payment==='P1M')return 'annualMonthly';
   if(commitment==='annual'&&payment==='P1Y')return 'annualAnnual';
   if(commitment==='3year'&&payment==='P1Y')return 'triennialAnnual';
+  if(commitment==='3year'&&payment==='P3Y')return 'triennialTriennial';
   return '';
 }
 
 function collectExcelGroups(blocks){
-  const groups={monthlyMonthly:[],annualMonthly:[],annualAnnual:[],triennialAnnual:[]};
+  const groups={monthlyMonthly:[],annualMonthly:[],annualAnnual:[],triennialAnnual:[],triennialTriennial:[]};
   const unsupported=[];
   blocks.forEach(block=>{
     const blockTitle=(block.querySelector('.quoteTitle')?.value||'הצעה').trim();
@@ -217,178 +218,85 @@ function safeExcelFileName(name){
   return String(name||'').trim().replace(/[\\/:*?"<>|]/g,'-');
 }
 
+// Layout based on the supplied Netline workbook; no customer data is embedded.
 function excelThinBorder(){
-  return{
-    top:{style:'thin',color:{argb:'FF666666'}},
-    bottom:{style:'thin',color:{argb:'FF666666'}},
-    left:{style:'thin',color:{argb:'FF666666'}},
-    right:{style:'thin',color:{argb:'FF666666'}}
+  return Object.fromEntries(['top','bottom','left','right'].map(side=>[side,{style:'thin',color:{argb:'FF000000'}}]));
+}
+function buildQuoteExcel(workbook,groups,customer){
+  const sheet=workbook.addWorksheet('Price Quote',{views:[{rightToLeft:true}]});
+  sheet.properties.defaultRowHeight=15;
+  sheet.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0};
+  [8,14,14,41.18,13.27,20,16,20,18,14].forEach((width,i)=>sheet.getColumn(i+1).width=width);
+  const models=[
+    ['triennialAnnual','התחייבות תלת שנתית תשלום שנתי','Triennial','Annual'],
+    ['triennialTriennial','התחייבות תלת שנתית תשלום תלת שנתי','Triennial','Triennial'],
+    ['annualAnnual','התחייבות שנתית תשלום שנתי','Annual','Annual'],
+    ['annualMonthly','התחייבות שנתית תשלום חודשי','Annual','Monthly'],
+    ['monthlyMonthly','התחייבות חודשית תשלום חודשי','Monthly','Monthly']
+  ];
+  const moneyFormat='"$"#,##0.00;("$"#,##0.00);"$"0.00';
+  const base=(cell,opts={})=>{
+    cell.font={name:'Calibri',size:11,...opts.font};
+    cell.border=excelThinBorder();
+    cell.alignment={horizontal:'center',vertical:'middle',...opts.alignment};
+    if(opts.fill)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:opts.fill}};
+    if(opts.numFmt)cell.numFmt=opts.numFmt;
   };
-}
-
-function styleExcelTitle(sheet,row){
-  sheet.getRow(row).height=22;
-  for(let col=1;col<=7;col++){
-    const c=sheet.getCell(row,col);
-    c.font={name:'Arial',size:11,bold:true};
-    c.alignment={horizontal:'right',vertical:'middle',readingOrder:2};
+  let row=1;
+  for(const [key,title,commitment,payment] of models){
+    const items=groups[key]||[];
+    if(!items.length)continue;
+    sheet.mergeCells(row,1,row,10);
+    const heading=sheet.getCell(row,1);
+    heading.value=title;
+    base(heading,{font:{bold:true,size:12},fill:'FFEAEAEA'});
+    sheet.getRow(row).height=15.5;
+    row+=2;
+    sheet.getRow(row).values=['שורה','התחייבות','מחזור חיוב','שם מוצר','כמות','עלות יוביטק ליחידה','סה״כ עלות','מחיר לקוח ליחידה','סה״כ חיוב לקוח','אחוז רווח'];
+    for(let col=1;col<=10;col++)base(sheet.getCell(row,col),{font:{bold:true,color:{argb:'FFFFFFFF'}},fill:'FF333333',alignment:{wrapText:true}});
+    sheet.getRow(row).height=30;
+    const first=++row;
+    let costTotal=0,sellTotal=0;
+    items.forEach((item,index)=>{
+      const cost=item.qty*item.cost,sell=item.qty*item.sell;
+      costTotal+=cost;sellTotal+=sell;
+      sheet.getRow(row).values=[index+1,commitment,payment,item.product,item.qty,item.cost,{formula:'E'+row+'*F'+row,result:cost},item.sell,{formula:'E'+row+'*H'+row,result:sell},{formula:'IFERROR((I'+row+'-G'+row+')/I'+row+',0)',result:sell?(sell-cost)/sell:0}];
+      for(let col=1;col<=10;col++)base(sheet.getCell(row,col),col>=6?{numFmt:col===10?'0.00%':moneyFormat,alignment:{horizontal:'right'}}:{alignment:{wrapText:col===4}});
+      sheet.getRow(row).height=String(item.product).length>42?30:18;
+      row++;
+    });
+    const last=row-1;
+    row+=3;
+    sheet.getCell(row-1,7).value='סה״כ עלות';
+    sheet.getCell(row-1,8).value='רווח כספי';
+    sheet.getCell(row-1,9).value='סה״כ חיוב לקוח';
+    sheet.getCell(row-1,10).value='אחוז רווח כולל';
+    for(let col=7;col<=10;col++)base(sheet.getCell(row-1,col),{font:{bold:true},alignment:{wrapText:true}});
+    sheet.getRow(row-1).height=28;
+    sheet.getCell(row,7).value={formula:'SUM(G'+first+':G'+last+')',result:costTotal};
+    sheet.getCell(row,8).value={formula:'I'+row+'-G'+row,result:sellTotal-costTotal};
+    sheet.getCell(row,9).value={formula:'SUM(I'+first+':I'+last+')',result:sellTotal};
+    sheet.getCell(row,10).value={formula:'IFERROR(H'+row+'/I'+row+',0)',result:sellTotal?(sellTotal-costTotal)/sellTotal:0};
+    for(let col=7;col<=10;col++)base(sheet.getCell(row,col),{font:{bold:true,...([8,10].includes(col)?{color:{argb:'FF1B5E20'}}:{})},numFmt:col===10?'0.00%':moneyFormat,alignment:{horizontal:'right'}});
+    row+=3;
   }
+  return sheet;
 }
-
-function styleExcelHeader(sheet,row){
-  sheet.getRow(row).height=34;
-  for(let col=1;col<=7;col++){
-    const c=sheet.getCell(row,col);
-    c.font={name:'Arial',size:11,bold:true,color:{argb:'FFFFFFFF'}};
-    c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF000000'}};
-    c.alignment={horizontal:'center',vertical:'middle',wrapText:true,readingOrder:2};
-    c.border=excelThinBorder();
-  }
-}
-
-function styleExcelDataRow(sheet,row){
-  sheet.getRow(row).height=20;
-  for(let col=1;col<=7;col++){
-    const c=sheet.getCell(row,col);
-    c.font={name:'Arial',size:10};
-    c.alignment={horizontal:col===1?'right':'center',vertical:'middle',readingOrder:col===1?2:0};
-    c.border=excelThinBorder();
-  }
-}
-
-function styleExcelSummary(sheet,row){
-  sheet.getCell(row,5).font={name:'Arial',size:11};
-  sheet.getCell(row,5).alignment={horizontal:'right',vertical:'middle',readingOrder:2};
-  sheet.getCell(row,6).font={name:'Arial',size:11};
-  sheet.getCell(row,6).alignment={horizontal:'center',vertical:'middle'};
-}
-
 async function exportExcel(){
   try{
     const blocks=getExcelExportBlocks();
     if(!blocks.length)return;
-    if(typeof ExcelJS==='undefined'){
-      alert('ספריית יצירת Excel לא נטענה. ודא שיש חיבור לאינטרנט ונסה שוב.');
-      return;
-    }
-
+    if(typeof ExcelJS==='undefined'){alert('ספריית יצירת Excel לא נטענה.');return;}
     const {groups,unsupported}=collectExcelGroups(blocks);
-    if(unsupported.length){
-      alert('לא ניתן להפיק Excel: קיימות שורות במודל התחייבות שאינו נתמך:\n\n'+unsupported.join('\n'));
-      return;
-    }
-
-    const modelOrder=['triennialAnnual','annualAnnual','annualMonthly','monthlyMonthly'];
-    const activeModels=modelOrder.filter(key=>groups[key].length>0);
-    if(!activeModels.length){alert('אין מוצרים בהצעות שסומנו.');return;}
-
+    if(unsupported.length){alert('לא ניתן להפיק Excel: מודל התחייבות אינו נתמך:\n'+unsupported.join('\n'));return;}
+    if(!Object.values(groups).some(items=>items.length)){alert('אין מוצרים בהצעות שסומנו.');return;}
     setStatus('מפיק קובץ Excel...',true);
     const workbook=new ExcelJS.Workbook();
     workbook.creator='Quote App';
     workbook.calcProperties.fullCalcOnLoad=true;
-
-    const sheet=workbook.addWorksheet('הצעת מחיר',{views:[{rightToLeft:true}]});
-    sheet.views=[{rightToLeft:true}];
-    sheet.properties.defaultRowHeight=18;
-    sheet.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0};
-    sheet.pageSetup.margins={left:0.25,right:0.25,top:0.5,bottom:0.5,header:0.2,footer:0.2};
-
-    const widths=[34,13,15,17,16,19,12];
-    widths.forEach((width,i)=>sheet.getColumn(i+1).width=width);
-
     const customer=(document.getElementById('customerName').value||'').trim();
     const quote=(document.getElementById('quoteNumber').value||'').trim();
-
-    sheet.mergeCells('A1:G1');
-    sheet.getCell('A1').value=customer?`הצעת מחיר – ${customer}`:'הצעת מחיר';
-    sheet.getCell('A1').font={name:'Arial',size:16,bold:true};
-    sheet.getCell('A1').alignment={horizontal:'center',vertical:'middle',readingOrder:2};
-    sheet.getRow(1).height=28;
-
-    const titles={
-      triennialAnnual:'סוג התחייבות: תלת שנתית - תשלום שנתי',
-      annualAnnual:'סוג התחייבות: שנתי - בתשלום מראש',
-      annualMonthly:'סוג התחייבות: שנתי - בתשלום חודשי',
-      monthlyMonthly:'סוג התחייבות: חודשי - בתשלום חודשי'
-    };
-    const isMonthly={annualMonthly:true,monthlyMonthly:true};
-
-    let row=4;
-    const modelSummaryRows={};
-
-    activeModels.forEach(key=>{
-      const period=isMonthly[key]?'חודש':'שנה';
-
-      sheet.mergeCells(row,1,row,7);
-      sheet.getCell(row,1).value=titles[key];
-      styleExcelTitle(sheet,row);
-      row++;
-
-      sheet.getRow(row).values=[
-        'שם המוצר',
-        'כמות',
-        `עלות יוביטק\nליח\' ל${period} $`,
-        `סה"כ עלות\nל${period} $`,
-        `עלות לקוח\nליח\' ל${period} $`,
-        `סה"כ עלות\nלקוח ל${period} $`,
-        'רווח ליח\''
-      ];
-      styleExcelHeader(sheet,row);
-      row++;
-
-      const dataStart=row;
-      groups[key].forEach(item=>{
-        sheet.getCell(row,1).value=item.product;
-        sheet.getCell(row,2).value=item.qty;
-        sheet.getCell(row,3).value=item.cost;
-        sheet.getCell(row,4).value={formula:`B${row}*C${row}`};
-        sheet.getCell(row,5).value=item.sell;
-        sheet.getCell(row,6).value={formula:`B${row}*E${row}`};
-        sheet.getCell(row,7).value={formula:`IFERROR((E${row}-C${row})/E${row},0)`};
-        styleExcelDataRow(sheet,row);
-        sheet.getCell(row,2).numFmt='#,##0';
-        for(const col of [3,4,5,6])sheet.getCell(row,col).numFmt='$#,##0.00';
-        sheet.getCell(row,7).numFmt='0.00%';
-        row++;
-      });
-      const dataEnd=row-1;
-
-      row++;
-      const summaryStart=row;
-      sheet.getCell(row,5).value=`סה"כ עלות לקוח ל${period}`;
-      sheet.getCell(row,6).value={formula:`SUM(F${dataStart}:F${dataEnd})`};
-      sheet.getCell(row+1,5).value=`סה"כ עלות יוביטק ל${period}`;
-      sheet.getCell(row+1,6).value={formula:`SUM(D${dataStart}:D${dataEnd})`};
-      sheet.getCell(row+2,5).value=`סה"כ רווח ל${period}`;
-      sheet.getCell(row+2,6).value={formula:`F${row}-F${row+1}`};
-      for(let r=row;r<=row+2;r++){
-        styleExcelSummary(sheet,r);
-        sheet.getCell(r,6).numFmt='$#,##0.00';
-      }
-      modelSummaryRows[key]=summaryStart;
-      row+=4;
-    });
-
-    if(activeModels.length>1){
-      sheet.mergeCells(row,1,row,7);
-      sheet.getCell(row,1).value='סיכום כולל';
-      styleExcelTitle(sheet,row);
-      row++;
-
-      const annualRefs=['annualAnnual','triennialAnnual'].filter(k=>modelSummaryRows[k]).map(k=>`F${modelSummaryRows[k]}`);
-      const monthlyRefs=['annualMonthly','monthlyMonthly'].filter(k=>modelSummaryRows[k]).map(k=>`F${modelSummaryRows[k]}`);
-
-      sheet.getCell(row,1).value='סה"כ עלויות שנתיות';
-      sheet.getCell(row,2).value=annualRefs.length?{formula:annualRefs.join('+')}:0;
-      sheet.getCell(row+1,1).value='סה"כ עלויות חודשיות';
-      sheet.getCell(row+1,2).value=monthlyRefs.length?{formula:monthlyRefs.join('+')}:0;
-      for(let r=row;r<=row+1;r++){
-        sheet.getCell(r,1).font={name:'Arial',size:11};
-        sheet.getCell(r,1).alignment={horizontal:'right',vertical:'middle',readingOrder:2};
-        sheet.getCell(r,2).alignment={horizontal:'center',vertical:'middle'};
-        sheet.getCell(r,2).numFmt='$#,##0.00';
-      }
-    }
+    buildQuoteExcel(workbook,groups,customer);
 
     const defaultName=safeExcelFileName(`${customer||'quote'}-${quote||''}`)||'quote';
     let fileName=prompt('הזן שם קובץ Excel',defaultName);

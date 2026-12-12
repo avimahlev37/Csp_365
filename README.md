@@ -11,5 +11,5 @@
 יש להפעיל את האפליקציה דרך שרת HTTP (למשל Live Server) כדי שטמפלט ה-Word ייטען מתיקיית `templates`.
 
 
-## Excel Template
-Excel export now creates a real .xlsx file from `templates/Quote-Template.xlsx` using ExcelJS. Only models present in selected quote blocks are exported, on one RTL worksheet.
+## Excel export
+ExcelJS generates a new RTL worksheet based on the Netline quote layout. Each selected commitment/payment combination has its own table, with quantity, costs, customer billing, line gross margin, and formula-driven totals. No sample customer data is embedded. The old workbook in templates is not used by the export.
